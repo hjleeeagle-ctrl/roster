@@ -139,7 +139,24 @@ function parse(rows){
  o.acts=o.acts.filter(a=>a.std||a.sta);
  o.acts.forEach(a=>{if(!a.std)a.std=a.sta});
  return o}
-function load(o){D=o;render()}
+function mergeData(prev,inc){
+ const key=a=>[a.no,a.from,a.std,a.to,a.sta].join("|");
+ const seen=new Set(prev.acts.map(key));
+ const fresh=inc.acts.filter(a=>!seen.has(key(a)));
+ if(!fresh.length)return prev;
+ const mins=v=>{const m=String(v??"").match(/^(\d+):(\d{2})$/);return m?+m[1]*60+ +m[2]:null};
+ const sum={...prev.sum};
+ for(const k of ["FLY","TVL"]){
+  const b=mins(inc.sum?.[k]);
+  if(b!=null){const t=(mins(sum[k])??0)+b;sum[k]=`${pad(Math.floor(t/60))}:${pad(t%60)}`}
+ }
+ for(const k of ["DO","RSV"]){
+  const b=inc.sum?.[k];
+  if(b!=null&&b!==""&&!isNaN(+b))sum[k]=(+sum[k]||0)+(+b);
+ }
+ return{...prev,...inc,sum,acts:prev.acts.concat(fresh)};
+}
+function load(o,prev){D=prev?mergeData(prev,o):o;render()}
 function render(){
  if(!D)return;
  const now=Date.now(),kst=new Date(now+9*36e5),today=kst.toISOString().slice(0,10);
@@ -232,11 +249,14 @@ async function readFile(file){
   const ws=wb.Sheets[wb.SheetNames[0]];
   const o=parse(XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:""}));
   if(!o.acts.length)throw new Error("비행 데이터를 찾지 못했습니다 (Flight/Activity 헤더 확인)");
-  $("msg").textContent="";saved=true;load(o);
-  try{localStorage.setItem("rosterCards",JSON.stringify(o))}catch(e){}
+  const prev=saved?D:null,before=prev?prev.acts.length:0;
+  saved=true;load(o,prev);
+  const added=D.acts.length-before;
+  $("msg").textContent=prev&&added?`기존 ${before}개 일정 뒤에 ${added}개를 이어붙였습니다 (총 ${D.acts.length}개).`:"";
+  try{localStorage.setItem("rosterCards",JSON.stringify(D))}catch(e){}
  }catch(e){$("msg").textContent="파일을 읽지 못했습니다: "+e.message}
 }
-$("f").onchange=e=>e.target.files[0]&&readFile(e.target.files[0]);
+$("f").onchange=e=>{const f=e.target.files[0];e.target.value="";f&&readFile(f)};
 const dz=$("drop");
 dz.ondragover=e=>{e.preventDefault();dz.classList.add("over")};
 dz.ondragleave=()=>dz.classList.remove("over");
