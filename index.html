@@ -60,12 +60,21 @@ button.pri,.btn.pri{background:var(--ac);color:#04201f;border-color:var(--ac);fo
 .note{color:var(--mu);font-size:12px}
 .foot{color:var(--mu);font-size:11px;margin-top:16px}
 .apt{all:unset;cursor:pointer;border-bottom:1px dotted var(--mu)}.apt:hover{color:var(--ac)}
+.nextbar.go{cursor:pointer}.nextbar.go:hover{filter:brightness(1.1)}
+.goh{float:right;font-size:11px;color:var(--mu)}
+.clean{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:10px 14px;margin-bottom:12px}
+.clean[hidden]{display:none}
+.clean .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.clean label{display:flex;gap:5px;align-items:center;cursor:pointer}
+button.dng{border-color:#dc2626;color:#dc2626}
+@keyframes flash{0%{box-shadow:0 0 0 0 var(--nx)}100%{box-shadow:0 0 0 16px transparent}}
+.card.flash{animation:flash .9s ease-out 2}
 @media print{.apt{border:0}}
 @media print{
  @page{size:A4;margin:8mm}
  :root,:root[data-theme]{--bg:#fff;--card:#fff;--tx:#000;--mu:#555;--ln:#bbb;--ac:#0a6f6f;--nx:#b45309;--chip:#eee;padding:0}
  body{font-size:9.5pt;-webkit-print-color-adjust:exact;print-color-adjust:exact}
- .tools,#msg,.noprint{display:none!important}
+ .tools,#msg,.noprint,.clean,.goh{display:none!important}
  .wrap{padding:0;max-width:none}
  .grid{grid-template-columns:repeat(3,1fr);gap:6px}
  .card{padding:6px;border-radius:6px}.card.past{opacity:1}
@@ -86,9 +95,11 @@ button.pri,.btn.pri{background:var(--ac);color:#04201f;border-color:var(--ac);fo
  <label><input type="checkbox" id="oOff"> 휴무·체류일 표시</label>
  <label><input type="checkbox" id="oCrew" checked> 승무원 표시</label>
  <button id="bTheme">🌓</button>
+ <button id="bClean">🗑 정리</button>
  <button id="bReset">샘플로 초기화</button>
  <button class="pri" onclick="window.print()">🖨 인쇄 / PDF</button>
 </div>
+<div class="clean" id="clean" hidden></div>
 <div id="msg"></div>
 <div id="nextbar"></div>
 <div class="grid" id="grid"></div>
@@ -104,7 +115,7 @@ TZ.GUM=10;TZ.SPN=10;TZ.HNL=-10;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const WD=["일","월","화","수","목","금","토"];
-let D=null,saved=false;
+let D=null,saved=false,undoBak=null;
 const pad=n=>String(n).padStart(2,"0");
 function ts(v){ // -> "YYYY-MM-DD HH:MM"
  if(v instanceof Date)return `${v.getFullYear()}-${pad(v.getMonth()+1)}-${pad(v.getDate())} ${pad(v.getHours())}:${pad(v.getMinutes())}`;
@@ -138,25 +149,36 @@ function parse(rows){
  }
  o.acts=o.acts.filter(a=>a.std||a.sta);
  o.acts.forEach(a=>{if(!a.std)a.std=a.sta});
+ {const c={};o.acts.forEach(a=>{const m=a.std.slice(0,7);c[m]=(c[m]||0)+1});
+  const rep=Object.entries(c).sort((x,y)=>y[1]-x[1]||(x[0]<y[0]?-1:1))[0]?.[0]||null;
+  const n=v=>v!=null&&v!==""&&!isNaN(+v)?+v:0;
+  o.dr=rep?[{m:rep,DO:n(o.sum.DO),RSV:n(o.sum.RSV)}]:[];}
  return o}
 function mergeData(prev,inc){
  const key=a=>[a.no,a.from,a.std,a.to,a.sta].join("|");
  const seen=new Set(prev.acts.map(key));
  const fresh=inc.acts.filter(a=>!seen.has(key(a)));
  if(!fresh.length)return prev;
- const mins=v=>{const m=String(v??"").match(/^(\d+):(\d{2})$/);return m?+m[1]*60+ +m[2]:null};
- const sum={...prev.sum};
- for(const k of ["FLY","TVL"]){
-  const b=mins(inc.sum?.[k]);
-  if(b!=null){const t=(mins(sum[k])??0)+b;sum[k]=`${pad(Math.floor(t/60))}:${pad(t%60)}`}
- }
- for(const k of ["DO","RSV"]){
-  const b=inc.sum?.[k];
-  if(b!=null&&b!==""&&!isNaN(+b))sum[k]=(+sum[k]||0)+(+b);
- }
- return{...prev,...inc,sum,acts:prev.acts.concat(fresh)};
+ const ms=new Set((inc.dr||[]).map(e=>e.m));
+ const dr=(prev.dr||[]).filter(e=>!ms.has(e.m)).concat(inc.dr||[]);
+ return{...prev,...inc,dr,acts:prev.acts.concat(fresh)};
 }
-function load(o,prev){D=prev?mergeData(prev,o):o;render()}
+function fix(o){
+ if(!o.dr){const s=o.sum||{},n=v=>v!=null&&v!==""&&!isNaN(+v)?+v:0;o.dr=[{m:null,DO:n(s.DO),RSV:n(s.RSV)}]}
+ return o}
+function calcSum(A,mine){
+ if(!A.length)return{};
+ let f=0,t=0;
+ A.forEach(a=>{if(!a.fl)return;const d=Math.round((a.e-a.s)/6e4);if(mine(a).du==="TVL")t+=d;else f+=d});
+ const hm=m=>`${pad(Math.floor(m/60))}:${pad(m%60)}`;
+ const months=new Set(A.map(a=>a.std.slice(0,7))),dr=D.dr||[];
+ const add=(l,k)=>l.reduce((s,e)=>s+(+e[k]||0),0);
+ let DO="-",RSV="-";
+ if(dr.some(e=>!e.m)){DO=add(dr,"DO");RSV=add(dr,"RSV")}
+ else if([...months].every(m=>dr.some(e=>e.m===m))){const u=dr.filter(e=>months.has(e.m));DO=add(u,"DO");RSV=add(u,"RSV")}
+ return{FLY:hm(f),TVL:hm(t),DO,RSV};
+}
+function load(o,prev){D=fix(prev?mergeData(prev,o):o);render()}
 function render(){
  if(!D)return;
  const now=Date.now(),kst=new Date(now+9*36e5),today=kst.toISOString().slice(0,10);
@@ -169,16 +191,16 @@ function render(){
  const base=(()=>{const c={};A.forEach(a=>{c[a.from]=(c[a.from]||0)+1;c[a.to]=(c[a.to]||0)+1});return Object.entries(c).sort((a,b)=>b[1]-a[1])[0]?.[0]||"ICN"})();
  $("ttl").textContent=`${D.name||"Roster"}`;
  $("sub").textContent=[D.id,D.fleet,D.rank].filter(Boolean).join(" · ")+(saved?" · 💾 저장된 roster":" · 샘플 roster");
- const sm=D.sum||{};
+ const sm=calcSum(A,mine);
  $("sum").innerHTML=[["FLY",sm.FLY],["TVL",sm.TVL],["DO",sm.DO],["RESERVE",sm.RSV]].filter(x=>x[1]!=null).map(x=>`<div><span>${x[0]}</span><b>${esc(x[1])}</b></div>`).join("");
  // next bar
  const nb=$("nextbar");
  if(nxt){
   const live=nxt.s<=now;
-  nb.className="nextbar";
-  nb.innerHTML=`<div class="note">${live?"현재 비행 중":"다음 비행"}</div><div class="big">${esc(nxt.no)} · <a class="apt" href="${apLink(nxt.from)}" target="_blank" rel="noopener">${esc(nxt.from)}</a> → <a class="apt" href="${apLink(nxt.to)}" target="_blank" rel="noopener">${esc(nxt.to)}</a></div><div>${nxt.std.slice(5,10).replace("-","/")} (${WD[new Date(nxt.std.slice(0,10)+"T00:00:00Z").getUTCDay()]}) STD ${nxt.std.slice(11)} <span class="note">(${esc(nxt.from)} 현지)</span></div><div class="cd" id="cd"></div>`;
+  nb.className="nextbar go";nb.dataset.d=nxt.std.slice(0,10);nb.tabIndex=0;nb.setAttribute("role","button");
+  nb.innerHTML=`<div class="note">${live?"현재 비행 중":"다음 비행"}<span class="goh">▼ 카드로 이동</span></div><div class="big">${esc(nxt.no)} · <a class="apt" href="${apLink(nxt.from)}" target="_blank" rel="noopener">${esc(nxt.from)}</a> → <a class="apt" href="${apLink(nxt.to)}" target="_blank" rel="noopener">${esc(nxt.to)}</a></div><div>${nxt.std.slice(5,10).replace("-","/")} (${WD[new Date(nxt.std.slice(0,10)+"T00:00:00Z").getUTCDay()]}) STD ${nxt.std.slice(11)} <span class="note">(${esc(nxt.from)} 현지)</span></div><div class="cd" id="cd"></div>`;
   tick(nxt,now);
- } else {nb.className="";nb.innerHTML=""}
+ } else {nb.className="";nb.innerHTML="";delete nb.dataset.d;nb.removeAttribute("tabindex");nb.removeAttribute("role")}
  // group by date
  const days={};
  A.forEach(a=>{(days[a.std.slice(0,10)]??=[]).push(a)});
@@ -204,7 +226,7 @@ function render(){
   const diff=Math.round((dt-new Date(today+"T00:00:00Z"))/864e5);
   const isT=k===today,hasN=(days[k]||[]).includes(nxt);
   const cls=["card",isT?"today":"",hasN?"next":"",diff<0?"past":"",days[k]?"":"off"].join(" ");
-  let h=`<div class="${cls}"><div class="dh"><span class="dd">${k.slice(8)}</span><span class="dw ${wd==0||wd==6?"we":""}">${WD[wd]}</span>`;
+  let h=`<div class="${cls}" id="d-${k}"><div class="dh"><span class="dd">${k.slice(8)}</span><span class="dw ${wd==0||wd==6?"we":""}">${WD[wd]}</span>`;
   if(isT)h+=`<span class="tag t">TODAY</span>`;
   if(hasN)h+=`<span class="tag n">NEXT FLIGHT</span>`;
   if(!isT)h+=`<span class="note">${diff>0?"D-"+diff:"D+"+(-diff)}</span>`;
@@ -231,7 +253,7 @@ function render(){
   h+=`${tot?`<span class="dtot">Block ${Math.floor(tot/60)}h${pad(tot%60)}</span>`:""}</div>${fh}</div>`;
   html+=h;
  }
- $("grid").innerHTML=html||`<div class="note">표시할 일정이 없습니다.</div>`;
+ $("grid").innerHTML=html||`<div class="note">표시할 일정이 없습니다. 위의 “📂 Roster 불러오기”로 불러오세요.</div>`;
  tick(nxt,now);
 }
 function tick(n,now=Date.now()){
@@ -250,7 +272,7 @@ async function readFile(file){
   const o=parse(XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:""}));
   if(!o.acts.length)throw new Error("비행 데이터를 찾지 못했습니다 (Flight/Activity 헤더 확인)");
   const prev=saved?D:null,before=prev?prev.acts.length:0;
-  saved=true;load(o,prev);
+  saved=true;undoBak=null;load(o,prev);
   const added=D.acts.length-before;
   $("msg").textContent=prev&&added?`기존 ${before}개 일정 뒤에 ${added}개를 이어붙였습니다 (총 ${D.acts.length}개).`:"";
   try{localStorage.setItem("rosterCards",JSON.stringify(D))}catch(e){}
@@ -262,13 +284,61 @@ dz.ondragover=e=>{e.preventDefault();dz.classList.add("over")};
 dz.ondragleave=()=>dz.classList.remove("over");
 dz.ondrop=e=>{e.preventDefault();dz.classList.remove("over");e.dataTransfer.files[0]&&readFile(e.dataTransfer.files[0])};
 ["oPast","oOff","oCrew"].forEach(i=>$(i).onchange=render);
-$("bReset").onclick=()=>{try{localStorage.removeItem("rosterCards")}catch(e){}saved=false;load(SAMPLE)};
+$("bReset").onclick=()=>{try{localStorage.removeItem("rosterCards")}catch(e){}saved=false;undoBak=null;load(JSON.parse(JSON.stringify(SAMPLE)))};
 let th="dark";try{th=localStorage.getItem("rosterTheme")||"dark"}catch(e){}
 document.documentElement.dataset.theme=th;
 $("bTheme").onclick=()=>{th=th==="dark"?"light":"dark";document.documentElement.dataset.theme=th;try{localStorage.setItem("rosterTheme",th)}catch(e){}};
 const ICAO={ICN:"RKSI",GMP:"RKSS",PUS:"RKPK",CJU:"RKPC",TAE:"RKTN",KWJ:"RKJJ",CJJ:"RKTU",MWX:"RKJB",USN:"RKPU",RSU:"RKJY",HIN:"RKPS",KUV:"RKJK",YNY:"RKNY",WJU:"RKNW",NRT:"RJAA",HND:"RJTT",KIX:"RJBB",ITM:"RJOO",NGO:"RJGG",FUK:"RJFF",CTS:"RJCC",OKA:"ROAH",KMJ:"RJFT",HIJ:"RJOA",SDJ:"RJSS",KMQ:"RJNK",OKJ:"RJOB",KMI:"RJFM",NGS:"RJFU",KOJ:"RJFK",MYJ:"RJOM",TAK:"RJOT",AOJ:"RJSA",TOY:"RJNT",UKB:"RJBE",TPE:"RCTP",KHH:"RCKH",RMQ:"RCMQ",TSA:"RCSS",PEK:"ZBAA",PKX:"ZBAD",PVG:"ZSPD",SHA:"ZSSS",HKG:"VHHH",MFM:"VMMC",MNL:"RPLL",CEB:"RPVM",SIN:"WSSS",KUL:"WMKK",BKK:"VTBS",HAN:"VVNB",SGN:"VVTS",DAD:"VVDN",CXR:"VVCR",PQC:"VVPQ",CGK:"WIII",DPS:"WADD",ULN:"ZMCK",XIY:"ZLXY",XMN:"ZSAM",TAO:"ZSQD",DLC:"ZYTL",SHE:"ZYTX",HGH:"ZSHC",NKG:"ZSNJ",TSN:"ZBTJ",SZX:"ZGSZ",CAN:"ZGGG",CTU:"ZUUU",CKG:"ZUCK",WUH:"ZHHH",KMG:"ZPPP",HAK:"ZJHK",SYX:"ZJSY",GUM:"PGUM",SPN:"PGSN",HNL:"PHNL"};
 function apLink(c){const ic=ICAO[c]||(/^[A-Z]{4}$/.test(c)?c:"");return ic?`https://aviationweather.gov/data/metar/?ids=${ic}&taf=1`:"https://aviationweather.gov/data/metar/"}
-let init=SAMPLE;try{const s=localStorage.getItem("rosterCards");if(s){init=JSON.parse(s);saved=true}}catch(e){}
+const save=()=>{try{localStorage.setItem("rosterCards",JSON.stringify(D))}catch(e){}};
+function goNext(e){
+ if(e.target.closest&&e.target.closest("a"))return;
+ if(e.type==="keydown"&&e.key!=="Enter"&&e.key!==" ")return;
+ const d=$("nextbar").dataset.d,el=d&&$("d-"+d);
+ if(!el)return;
+ e.preventDefault();
+ el.scrollIntoView({behavior:"smooth",block:"center"});
+ el.classList.remove("flash");void el.offsetWidth;el.classList.add("flash");
+}
+$("nextbar").addEventListener("click",goNext);
+$("nextbar").addEventListener("keydown",goNext);
+function renderClean(){
+ const c={};D.acts.forEach(a=>{const m=a.std.slice(0,7);c[m]=(c[m]||0)+1});
+ const ms=Object.keys(c).sort();
+ $("clean").innerHTML=`<div class="note">삭제할 월을 선택하세요 (출발 날짜 기준).</div><div class="row">${ms.length?ms.map(m=>`<label><input type="checkbox" class="cm" value="${m}"> ${m.replace("-","년 ")}월 · ${c[m]}개</label>`).join(""):'<span class="note">저장된 일정이 없습니다.</span>'}</div><div class="row"><button class="dng" id="cDelSel">선택한 월 삭제</button><button class="dng" id="cDelPast">오늘 이전 일정 삭제</button><button class="dng" id="cDelAll">전체 삭제</button><button id="cClose">닫기</button></div><div class="note">DO/RESERVE는 월 단위 값이라, 월의 일부만 지우면 그 달 값이 그대로 유지됩니다.</div>`;
+}
+function delActs(pred,label){
+ const n=D.acts.filter(pred).length;
+ if(!n){$("msg").textContent="삭제할 일정이 없습니다.";return}
+ if(!confirm(`${label}: ${n}개 일정을 삭제합니다. 계속할까요?`))return;
+ undoBak=JSON.stringify(D);
+ D.acts=D.acts.filter(a=>!pred(a));
+ const left=new Set(D.acts.map(a=>a.std.slice(0,7)));
+ D.dr=(D.dr||[]).filter(e=>e.m&&left.has(e.m));
+ saved=true;save();render();renderClean();
+ $("msg").innerHTML=`${esc(label)} — ${n}개 일정을 삭제했습니다. <a href="#" id="undo">되돌리기</a>`;
+}
+$("bClean").onclick=()=>{const p=$("clean");p.hidden=!p.hidden;if(!p.hidden)renderClean()};
+$("clean").addEventListener("click",e=>{
+ const id=e.target.id;
+ if(id==="cClose")$("clean").hidden=true;
+ else if(id==="cDelSel"){
+  const ms=[...document.querySelectorAll("#clean .cm:checked")].map(x=>x.value);
+  if(!ms.length){$("msg").textContent="삭제할 월을 선택하세요.";return}
+  delActs(a=>ms.includes(a.std.slice(0,7)),ms.map(m=>m.replace("-","년 ")+"월").join(", "));
+ }
+ else if(id==="cDelPast"){const t=new Date(Date.now()+9*36e5).toISOString().slice(0,10);delActs(a=>a.std.slice(0,10)<t,"오늘 이전 일정")}
+ else if(id==="cDelAll")delActs(()=>true,"전체 일정");
+});
+$("msg").addEventListener("click",e=>{
+ if(e.target.id!=="undo")return;
+ e.preventDefault();
+ if(!undoBak)return;
+ D=JSON.parse(undoBak);undoBak=null;saved=true;save();render();
+ $("msg").textContent="삭제를 되돌렸습니다.";
+ if(!$("clean").hidden)renderClean();
+});
+let init=JSON.parse(JSON.stringify(SAMPLE));try{const s=localStorage.getItem("rosterCards");if(s){init=JSON.parse(s);saved=true}}catch(e){}
 load(init);
 </script>
 </body>
